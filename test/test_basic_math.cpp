@@ -185,9 +185,18 @@ TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
 {
     using T = typename B::value_type;
     const T large = std::ldexp(T(1), std::numeric_limits<T>::digits + 1);
+#if !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
+    // Fast-math may flush subnormal operands to zero.
     const T denormal = std::numeric_limits<T>::denorm_min();
+#endif
     const std::vector<std::pair<T, T>> cases = {
-        { T(33554432), T(3) }, { T(67108864), T(3) }, { T(16777222), T(3) }, { T(13), T(13) }, { T(1), T(0x1.555556p-1f) }, { T(1), T(0x1.5555555555556p-1) }, { large, T(3) }, { T(1), T(2) }, { T(3), T(2) }, { T(5), T(2) }, { T(7), T(2) }, { T(0), T(3) }, { T(-0.0), T(3) }, { denormal * T(5), denormal * T(3) }, { (std::numeric_limits<T>::min)(), denormal * T(3) }, { (std::numeric_limits<T>::max)(), T(3) }, { T(1), (std::numeric_limits<T>::max)() }
+        { T(33554432), T(3) }, { T(67108864), T(3) }, { T(16777222), T(3) }, { T(13), T(13) }, { T(1), T(0x1.555556p-1f) }, { T(1), T(0x1.5555555555556p-1) }, { large, T(3) }, { T(1), T(2) }, { T(3), T(2) }, { T(5), T(2) }, { T(7), T(2) }, { T(0), T(3) }, { T(-0.0), T(3) },
+#if !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
+        { denormal * T(5), denormal * T(3) },
+        { (std::numeric_limits<T>::min)(), denormal * T(3) },
+#endif
+        { (std::numeric_limits<T>::max)(), T(3) },
+        { T(1), (std::numeric_limits<T>::max)() }
     };
     for (std::size_t offset = 0; offset < cases.size(); ++offset)
     {
@@ -213,10 +222,12 @@ TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
                 CAPTURE(y[i]);
                 CHECK_EQ(mod[i], std::fmod(x[i], y[i]));
                 CHECK_EQ(rem[i], std::remainder(x[i], y[i]));
+#if !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
                 if (mod[i] == T(0))
                     CHECK_EQ(std::signbit(mod[i]), std::signbit(x[i]));
                 if (rem[i] == T(0))
                     CHECK_EQ(std::signbit(rem[i]), std::signbit(x[i]));
+#endif
             }
         }
     }
@@ -234,6 +245,7 @@ TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
         CHECK_EQ(rem[i], T(-1));
     }
 
+#if !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
     const T inf = std::numeric_limits<T>::infinity();
     const T nan = std::numeric_limits<T>::quiet_NaN();
     const std::pair<T, T> special[] = {
@@ -271,5 +283,6 @@ TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
             }
         }
     }
+#endif
 }
 #endif
