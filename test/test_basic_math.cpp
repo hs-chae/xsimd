@@ -181,3 +181,13 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef XSIMD_NO_SUPPORTED_ARCHITECTURE
+TEST_CASE_TEMPLATE("[large quotient fmod regression]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    volatile T a = T(33554432), b = T(3);
+    const B result = xsimd::fmod(B(a), B(b));
+    for (std::size_t i = 0; i < B::size; ++i) CHECK_EQ(result.get(i), T(2));
+}
+#endif

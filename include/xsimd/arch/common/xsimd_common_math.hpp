@@ -1245,7 +1245,10 @@ namespace xsimd
         template <class A, class T>
         XSIMD_INLINE batch<T, A> fmod(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
-            return fnma(trunc(self / other), other, self);
+            if constexpr (std::is_floating_point_v<T>)
+                return detail::binary_remainder<false>(self, other);
+            else
+                return fnma(trunc(self / other), other, self);
         }
 
         // frexp
