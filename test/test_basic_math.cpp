@@ -343,6 +343,53 @@ TEST_CASE("[remainder contraction explicit avx2 backend]")
 }
 #endif
 
+#if XSIMD_WITH_SSE2
+TEST_CASE("[remainder contraction explicit sse2 backend]")
+{
+    check_remainder_backend_contraction<xsimd::batch<float, xsimd::sse2>>();
+    check_remainder_backend_contraction<xsimd::batch<double, xsimd::sse2>>();
+}
+#endif
+
+namespace
+{
+    template <class B>
+    void check_remainder_half_interval()
+    {
+        using T = typename B::value_type;
+        // An approximate reciprocal can move this true half-integer below
+        // the midpoint. Its lower neighboring integer is odd.
+        const T magnitude = std::ldexp(T(1), std::numeric_limits<T>::digits - 2) - T(0.5);
+        for (unsigned signs = 0; signs < 4; ++signs)
+        {
+            volatile T runtime_x = (signs & 1) ? -magnitude : magnitude;
+            volatile T runtime_y = (signs & 2) ? T(-1) : T(1);
+            const B mod = xsimd::fmod(B(runtime_x), B(runtime_y));
+            const B rem = xsimd::remainder(B(runtime_x), B(runtime_y));
+            INFO("remainder backend: ", std::string(B::arch_type::name()));
+            CAPTURE(signs);
+            for (std::size_t i = 0; i < B::size; ++i)
+            {
+                CHECK_EQ(mod.get(i), (signs & 1) ? T(-0.5) : T(0.5));
+                CHECK_EQ(rem.get(i), (signs & 1) ? T(0.5) : T(-0.5));
+            }
+        }
+    }
+}
+
+TEST_CASE_TEMPLATE("[remainder half interval default backend]", B, BATCH_FLOAT_TYPES)
+{
+    check_remainder_half_interval<B>();
+}
+
+#if XSIMD_WITH_AVX2
+TEST_CASE("[remainder half interval explicit avx2 backend]")
+{
+    check_remainder_half_interval<xsimd::batch<float, xsimd::avx2>>();
+    check_remainder_half_interval<xsimd::batch<double, xsimd::avx2>>();
+}
+#endif
+
 #if !defined(__FAST_MATH__) && !defined(_M_FP_FAST) && defined(FE_TONEAREST) && defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
 namespace
 {

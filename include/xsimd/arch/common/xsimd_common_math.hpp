@@ -1245,7 +1245,8 @@ namespace xsimd
                 using V = batch<U, A>;
                 constexpr int p = std::numeric_limits<T>::digits;
                 constexpr bool fused = remainder_fused_available<A>::value;
-#if XSIMD_WITH_SSE2 && !defined(__FMA__) && !defined(__FMA4__) && !XSIMD_WITH_AVX512F && !XSIMD_WITH_FMA3_SSE && !XSIMD_WITH_FMA3_AVX
+// Separate products need enforceable evaluation order.
+#if XSIMD_WITH_SSE2 && !defined(_M_FP_FAST) && !defined(__FMA__) && !defined(__FMA4__) && !XSIMD_WITH_AVX512F && !XSIMD_WITH_FMA3_SSE && !XSIMD_WITH_FMA3_AVX && (!XSIMD_REASSOCIATIVE_MATH || (XSIMD_WITH_INLINE_ASM && !defined(__EMSCRIPTEN__)))
                 constexpr bool separate_product = true;
 #else
                 constexpr bool separate_product = false;
@@ -1338,17 +1339,31 @@ namespace xsimd
                         constexpr int cut = p / 2;
                         B bh = bitwise_cast<T>(bitwise_cast<U>(b) & V(~((U(1) << cut) - 1)));
                         B bl = b - bh;
+                        reassociation_barrier(bl, "preserve the split divisor before multiplication");
                         B hi = q * bh;
                         B lo = q * bl;
-                        // Both products are exact. The first subtraction is exact
-                        // by Sterbenz; the q=1 truncating boundary is checked.
+                        reassociation_barrier(hi, "preserve the exact leading product");
+                        B first = a - hi;
+                        reassociation_barrier(first, "preserve the first rounded subtraction");
+                        // Both products are exact. Check Sterbenz's interval
+                        // explicitly when division may use an approximation.
+#if XSIMD_REASSOCIATIVE_MATH
+                        ok = ok && ((q == B(0)) || ((a >= hi * B(T(0.5))) && (a <= hi * B(2))));
+#else
                         if constexpr (!Nearest)
                             ok = ok && ((q != B(1)) || (a <= hi * B(2)));
-                        r = (a - hi) - lo;
+#endif
+                        r = first - lo;
                     }
                     if constexpr (Nearest)
                     {
+#if XSIMD_REASSOCIATIVE_MATH || defined(_M_FP_FAST)
+                        // Approximate division can choose the wrong parity at a
+                        // true halfway point. Repair endpoints with integer parity.
+                        ok = ok && (abs(r) < b * B(T(0.5)));
+#else
                         ok = ok && (abs(r) <= b * B(T(0.5)));
+#endif
                         // Exact cancellation can produce -0 under downward
                         // rounding; remainder zero has the dividend's sign.
                         r = select(r == B(0), B(0), r);
