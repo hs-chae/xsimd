@@ -14,6 +14,8 @@
 
 #include "test_utils.hpp"
 
+#include <cfenv>
+
 #ifndef __FAST_MATH__
 namespace detail
 {
@@ -339,5 +341,75 @@ TEST_CASE("[remainder contraction explicit avx2 backend]")
     check_remainder_backend_contraction<xsimd::batch<float, xsimd::avx2>>();
     check_remainder_backend_contraction<xsimd::batch<double, xsimd::avx2>>();
 }
+#endif
+
+#if !defined(__FAST_MATH__) && !defined(_M_FP_FAST) && defined(FE_TONEAREST) && defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+namespace
+{
+    template <class B>
+    void check_remainder_rounding_and_masks()
+    {
+        using T = typename B::value_type;
+        std::fenv_t saved;
+        if (std::fegetenv(&saved) != 0)
+            return;
+        const T large = std::ldexp(T(1), sizeof(T) == 4 ? 30 : 200);
+        const T small = std::ldexp(T(1), sizeof(T) == 4 ? -30 : -200);
+        struct example
+        {
+            T x, y, mod, rem;
+        };
+        const example cases[] = {
+            { T(3), T(2), T(1), T(-1) },
+            { T(5), T(2), T(1), T(1) },
+            { T(7), T(2), T(1), T(-1) },
+            { T(13), T(13), T(0), T(0) },
+            { T(-13), T(13), T(-0.0), T(-0.0) },
+            { large, small, T(0), T(0) }
+        };
+        for (int mode : { FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO })
+        {
+            for (const auto& entry : cases)
+            {
+                if (std::fesetround(mode) != 0)
+                {
+                    std::fesetenv(&saved);
+                    WARN_MESSAGE(false, "floating-point rounding mode is unavailable");
+                    continue;
+                }
+                volatile T runtime_x = entry.x, runtime_y = entry.y;
+                B x(runtime_x), y(runtime_y);
+                std::feclearexcept(FE_ALL_EXCEPT);
+                const B mod = xsimd::fmod(x, y), rem = xsimd::remainder(x, y);
+                const int unwanted = std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+                std::fesetenv(&saved);
+                CAPTURE(mode);
+                INFO("remainder backend: ", std::string(B::arch_type::name()));
+                CHECK_EQ(unwanted, 0);
+                for (std::size_t i = 0; i < B::size; ++i)
+                {
+                    CHECK_EQ(mod.get(i), entry.mod);
+                    CHECK_EQ(rem.get(i), entry.rem);
+                    CHECK_EQ(std::signbit(mod.get(i)), std::signbit(entry.mod));
+                    CHECK_EQ(std::signbit(rem.get(i)), std::signbit(entry.rem));
+                }
+            }
+        }
+        std::fesetenv(&saved);
+    }
+}
+
+TEST_CASE_TEMPLATE("[remainder rounding modes and finite masks]", B, BATCH_FLOAT_TYPES)
+{
+    check_remainder_rounding_and_masks<B>();
+}
+
+#if XSIMD_WITH_SSE2
+TEST_CASE("[remainder finite masks explicit sse2 backend]")
+{
+    check_remainder_rounding_and_masks<xsimd::batch<float, xsimd::sse2>>();
+    check_remainder_rounding_and_masks<xsimd::batch<double, xsimd::sse2>>();
+}
+#endif
 #endif
 #endif
