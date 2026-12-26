@@ -180,14 +180,96 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
-#endif
 
-#ifndef XSIMD_NO_SUPPORTED_ARCHITECTURE
-TEST_CASE_TEMPLATE("[large quotient fmod regression]", B, BATCH_FLOAT_TYPES)
+TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
 {
     using T = typename B::value_type;
-    volatile T a = T(33554432), b = T(3);
-    const B result = xsimd::fmod(B(a), B(b));
-    for (std::size_t i = 0; i < B::size; ++i) CHECK_EQ(result.get(i), T(2));
+    const T large = std::ldexp(T(1), std::numeric_limits<T>::digits + 1);
+    const T denormal = std::numeric_limits<T>::denorm_min();
+    const std::vector<std::pair<T, T>> cases = {
+        { T(33554432), T(3) }, { T(67108864), T(3) }, { T(16777222), T(3) }, { T(13), T(13) }, { T(1), T(0x1.555556p-1f) }, { T(1), T(0x1.5555555555556p-1) }, { large, T(3) }, { T(1), T(2) }, { T(3), T(2) }, { T(5), T(2) }, { T(7), T(2) }, { T(0), T(3) }, { T(-0.0), T(3) }, { denormal * T(5), denormal * T(3) }, { (std::numeric_limits<T>::min)(), denormal * T(3) }, { (std::numeric_limits<T>::max)(), T(3) }, { T(1), (std::numeric_limits<T>::max)() }
+    };
+    for (std::size_t offset = 0; offset < cases.size(); ++offset)
+    {
+        for (int signs = 0; signs < 4; ++signs)
+        {
+            T x[B::size], y[B::size], mod[B::size], rem[B::size];
+            for (std::size_t i = 0; i < B::size; ++i)
+            {
+                const auto& pair = cases[(offset + i) % cases.size()];
+                volatile T runtime_x = pair.first;
+                volatile T runtime_y = pair.second;
+                x[i] = (signs & 1) ? -runtime_x : runtime_x;
+                y[i] = (signs & 2) ? -runtime_y : runtime_y;
+            }
+            xsimd::fmod(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(mod);
+            xsimd::remainder(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(rem);
+            for (std::size_t i = 0; i < B::size; ++i)
+            {
+                CAPTURE(offset);
+                CAPTURE(signs);
+                CAPTURE(i);
+                CAPTURE(x[i]);
+                CAPTURE(y[i]);
+                CHECK_EQ(mod[i], std::fmod(x[i], y[i]));
+                CHECK_EQ(rem[i], std::remainder(x[i], y[i]));
+                if (mod[i] == T(0))
+                    CHECK_EQ(std::signbit(mod[i]), std::signbit(x[i]));
+                if (rem[i] == T(0))
+                    CHECK_EQ(std::signbit(rem[i]), std::signbit(x[i]));
+            }
+        }
+    }
+    T x[B::size], y[B::size], mod[B::size], rem[B::size];
+    for (std::size_t i = 0; i < B::size; ++i)
+    {
+        x[i] = T(33554432);
+        y[i] = T(3);
+    }
+    xsimd::fmod(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(mod);
+    xsimd::remainder(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(rem);
+    for (std::size_t i = 0; i < B::size; ++i)
+    {
+        CHECK_EQ(mod[i], T(2));
+        CHECK_EQ(rem[i], T(-1));
+    }
+
+    const T inf = std::numeric_limits<T>::infinity();
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const std::pair<T, T> special[] = {
+        { inf, T(3) }, { T(1), T(0) }, { T(1), T(-0.0) }, { nan, T(3) }, { T(1), nan }, { T(-1), inf }, { T(-0.0), inf }, { T(0), T(-3) }
+    };
+    for (std::size_t offset = 0; offset < sizeof(special) / sizeof(special[0]); ++offset)
+    {
+        for (std::size_t i = 0; i < B::size; ++i)
+        {
+            const auto& pair = special[(offset + i) % (sizeof(special) / sizeof(special[0]))];
+            volatile T runtime_x = pair.first;
+            volatile T runtime_y = pair.second;
+            x[i] = runtime_x;
+            y[i] = runtime_y;
+        }
+        xsimd::fmod(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(mod);
+        xsimd::remainder(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(rem);
+        for (std::size_t i = 0; i < B::size; ++i)
+        {
+            const T expected_mod = std::fmod(x[i], y[i]);
+            const T expected_rem = std::remainder(x[i], y[i]);
+            if (std::isnan(expected_mod))
+                CHECK(std::isnan(mod[i]));
+            else
+            {
+                CHECK_EQ(mod[i], expected_mod);
+                CHECK_EQ(std::signbit(mod[i]), std::signbit(expected_mod));
+            }
+            if (std::isnan(expected_rem))
+                CHECK(std::isnan(rem[i]));
+            else
+            {
+                CHECK_EQ(rem[i], expected_rem);
+                CHECK_EQ(std::signbit(rem[i]), std::signbit(expected_rem));
+            }
+        }
+    }
 }
 #endif

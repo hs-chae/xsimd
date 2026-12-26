@@ -2399,16 +2399,12 @@ namespace xsimd
         template <class A>
         XSIMD_INLINE batch<float, A> remainder(batch<float, A> const& self, batch<float, A> const& other, requires_arch<common>) noexcept
         {
-            batch<float, A> q = nearbyint(self / other);
-            detail::reassociation_barrier(q, "prevent pulling multiply back through rounded quotient");
-            return fnma(q, other, self);
+            return detail::binary_remainder<true>(self, other);
         }
         template <class A>
         XSIMD_INLINE batch<double, A> remainder(batch<double, A> const& self, batch<double, A> const& other, requires_arch<common>) noexcept
         {
-            batch<double, A> q = nearbyint(self / other);
-            detail::reassociation_barrier(q, "prevent pulling multiply back through rounded quotient");
-            return fnma(q, other, self);
+            return detail::binary_remainder<true>(self, other);
         }
         template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
         XSIMD_INLINE batch<T, A> remainder(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
