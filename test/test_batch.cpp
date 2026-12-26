@@ -24,6 +24,21 @@ using namespace std::placeholders;
 namespace detail_test_mulhilo
 {
     template <class T>
+    T mullo_reference(T x, T y) noexcept
+    {
+        if constexpr (std::is_integral_v<T>)
+        {
+            // Include integer promotions: uint16_t multiplication otherwise overflows int.
+            using U = std::make_unsigned_t<decltype(+x)>;
+            return static_cast<T>(static_cast<U>(x) * static_cast<U>(y));
+        }
+        else
+        {
+            return x * y;
+        }
+    }
+
+    template <class T>
     std::enable_if_t<std::is_integral_v<T> && (sizeof(T) <= 4), T>
     mulhi_reference(T x, T y) noexcept
     {
@@ -403,7 +418,7 @@ struct batch_test
                 // Cast to unsigned before multiplying: signed overflow is UB,
                 // but unsigned wraparound is well-defined and the low N bits
                 // of the product are bit-identical for both interpretations.
-                lo_expected[i] = static_cast<value_type>(static_cast<UT>(a[i]) * static_cast<UT>(b[i]));
+                lo_expected[i] = detail_test_mulhilo::mullo_reference(a[i], b[i]);
                 hi_expected[i] = mulhi_reference(a[i], b[i]);
             }
 
@@ -1088,7 +1103,7 @@ struct batch_test
         }
         // reduce_mul
         {
-            value_type expected = std::accumulate(lhs.cbegin(), lhs.cend(), value_type(1), std::multiplies<value_type>());
+            value_type expected = std::accumulate(lhs.cbegin(), lhs.cend(), value_type(1), detail_test_mulhilo::mullo_reference<value_type>);
             value_type res = reduce_mul(batch_lhs());
             INFO("reduce_mul");
             CHECK_SCALAR_EQ(res, expected);
@@ -1100,7 +1115,7 @@ struct batch_test
     {
         // reduce common
         {
-            value_type expected = std::accumulate(lhs.cbegin(), lhs.cend(), value_type(1), std::multiplies<value_type>());
+            value_type expected = std::accumulate(lhs.cbegin(), lhs.cend(), value_type(1), detail_test_mulhilo::mullo_reference<value_type>);
             value_type res = reduce(xsimd::mul<typename B::value_type, typename B::arch_type>, batch_lhs());
             INFO("common reduce");
             CHECK_SCALAR_EQ(res, expected);

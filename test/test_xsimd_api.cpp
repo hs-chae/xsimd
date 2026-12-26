@@ -468,7 +468,8 @@ struct xsimd_api_integral_types_functions
         constexpr int count = 3;
         value_type val0(12);
         value_type val1(count);
-        value_type r = (val0 << val1) | (val0 >> (N - val1));
+        using U = std::make_unsigned_t<decltype(+val0)>;
+        value_type r = static_cast<value_type>((static_cast<U>(val0) << val1) | (static_cast<U>(val0) >> (N - val1)));
         T cr = xsimd::rotl<count>(T(val0));
         CHECK_EQ(extract(xsimd::rotl(T(val0), T(val1))), r);
         CHECK_EQ(extract(cr), r);
@@ -480,7 +481,8 @@ struct xsimd_api_integral_types_functions
         constexpr int count = 3;
         value_type val0(12);
         value_type val1(count);
-        value_type r = (val0 >> val1) | (val0 << (N - val1));
+        using U = std::make_unsigned_t<decltype(+val0)>;
+        value_type r = static_cast<value_type>((static_cast<U>(val0) >> val1) | (static_cast<U>(val0) << (N - val1)));
         T cr = xsimd::rotr<3>(T(val0));
         CHECK_EQ(extract(xsimd::rotr(T(val0), T(val1))), r);
         CHECK_EQ(extract(cr), r);
