@@ -1098,9 +1098,11 @@ namespace xsimd
                 constexpr bool split_product_available = false;
 #endif
 
+                constexpr bool short_quotient_available = remainder_native_fma<A>::value || split_product_available;
+
                 // A short integral quotient admits an exact compensated residual.
                 // Sanitize divisors before any division or scaled comparison.
-                if constexpr (remainder_native_fma<A>::value || split_product_available)
+                if constexpr (short_quotient_available)
                 {
                     constexpr int split = (std::numeric_limits<T>::digits + 1) / 2;
                     constexpr int qbits = (remainder_native_fma<A>::value ? std::numeric_limits<T>::digits - 2 : std::numeric_limits<T>::digits - split);
@@ -1212,7 +1214,8 @@ namespace xsimd
 
                 // The split-product path needs separate rounded multiplies.
                 // Use it only on x86 builds without hardware contraction; native
-                // FMA architectures instead compute the exact residual directly.                if constexpr (remainder_native_fma<A>::value || split_product_available)
+                // FMA architectures instead compute the exact residual directly.
+                if constexpr (short_quotient_available)
                 {
                     constexpr int split = (std::numeric_limits<T>::digits + 1) / 2;
                     constexpr int qbits = std::numeric_limits<T>::digits - split;

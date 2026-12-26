@@ -294,7 +294,7 @@ namespace
         using T = typename B::value_type;
         const T expected_mod = std::is_same_v<T, float> ? T(0x1.999996p-4f) : T(0x1.9999999999996p-4);
         const T expected_rem = std::is_same_v<T, float> ? T(-0x1p-26f) : T(-0x1p-54);
-        INFO("remainder backend: ", B::arch_type::name());
+        INFO("remainder backend: ", std::string(B::arch_type::name()));
         // The input 0.1 has its exact binary32/binary64 representation. These
         // residuals follow from integer dyadic division, not rounded x/y.
         for (std::size_t position = 0; position <= B::size; ++position)
