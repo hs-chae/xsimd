@@ -1049,6 +1049,198 @@ namespace xsimd
             return fmax(batch<T, A>(0), self - other);
         }
 
+        namespace detail
+        {
+            template <class A>
+            struct remainder_native_fma : std::integral_constant<bool,
+                                                                 std::is_base_of_v<avx512f, A> || std::is_base_of_v<neon64, A>>
+            {
+            };
+
+            template <class A>
+            struct remainder_native_fma<fma3<A>> : std::true_type
+            {
+            };
+
+            template <class T, class A>
+            XSIMD_INLINE batch<T, A> remainder_short_quotient(batch<T, A> const& a,
+                                                              batch<T, A> const& b,
+                                                              batch<T, A> const& q) noexcept
+            {
+                using B = batch<T, A>;
+                if constexpr (remainder_native_fma<A>::value)
+                    return fma(-q, b, a);
+                else
+                {
+                    // q has at most floor(p/2) bits. Splitting b makes both
+                    // partial products exact, recovering q*b as hi+lo.
+                    constexpr int split = (std::numeric_limits<T>::digits + 1) / 2;
+                    B c = b * B(std::ldexp(T(1), split) + T(1));
+                    B bh = c - (c - b);
+                    B bl = b - bh;
+                    B hi = q * b;
+                    B lo = (q * bh - hi) + q * bl;
+                    return (a - hi) - lo;
+                }
+            }
+
+            template <bool Nearest, class T, class A>
+            XSIMD_INLINE batch<T, A> binary_remainder(batch<T, A> const& self,
+                                                      batch<T, A> const& other) noexcept
+            {
+                using B = batch<T, A>;
+                using S = as_integer_t<T>;
+                using U = std::make_unsigned_t<S>;
+                using I = batch<S, A>;
+                using V = batch<U, A>;
+                constexpr int fraction = std::numeric_limits<T>::digits - 1;
+                // Leave a carry bit for correcting the quotient estimate.
+                constexpr int chunk = int(sizeof(U) * 8) - fraction - 2;
+                const V hidden(U(1) << fraction);
+                const V fraction_mask((U(1) << fraction) - 1);
+                auto regular = isfinite(self) && isfinite(other) && (other != B(0));
+                B a = select(regular, abs(self), B(0));
+                B b = select(regular, abs(other), B(1));
+                B difference = a - b;
+                auto small = difference < b;
+                B r = select(a >= b, difference, a);
+                auto odd = a >= b;
+                auto reduce = regular && !small;
+
+                // The split-product path needs separate rounded multiplies.
+                // Use it only on x86 builds without hardware contraction; native
+                // FMA architectures instead compute the exact residual directly.
+#if XSIMD_WITH_SSE2 && !defined(__FMA__) && !defined(__FMA4__) && !XSIMD_WITH_AVX512F
+                constexpr bool split_product_available = true;
+#else
+                constexpr bool split_product_available = false;
+#endif
+                if constexpr (remainder_native_fma<A>::value || split_product_available)
+                {
+                    constexpr int split = (std::numeric_limits<T>::digits + 1) / 2;
+                    constexpr int qbits = std::numeric_limits<T>::digits - split;
+                    const B limit(std::ldexp((std::numeric_limits<T>::max)(), -split - 1));
+                    const B qlimit(std::ldexp(T(1), qbits));
+                    auto bounded = b <= limit;
+                    B safe_b = select(bounded, b, B(1));
+                    auto fast = reduce && bounded && (a < safe_b * qlimit);
+                    if (any(fast))
+                    {
+                        B fa = select(fast, a, B(0));
+                        B fb = select(fast, b, B(1));
+                        B quotient;
+#if XSIMD_WITH_NEON64
+                        if constexpr (std::is_base_of_v<neon64, A> && std::is_same_v<T, float>)
+                            quotient = B(vdivq_f32(fa, fb));
+                        else
+#endif
+                            quotient = fa / fb;
+                        B q = trunc(quotient);
+                        B fr = remainder_short_quotient(fa, fb, q);
+                        auto high = fr < B(0);
+                        auto low = fr >= fb;
+                        if (any(high || low))
+                        {
+                            q += select(low, B(1), B(0)) - select(high, B(1), B(0));
+                            // Recompute after correction: fr+b can lose the low bit.
+                            fr = remainder_short_quotient(fa, fb, q);
+                        }
+                        r = select(fast, fr, r);
+                        if constexpr (Nearest)
+                            odd = select(fast, q != B(2) * trunc(q * B(T(0.5))), odd);
+                        reduce = reduce && !fast;
+                    }
+                }
+
+                if (any(reduce))
+                {
+                    auto mask = batch_bool_cast<U>(reduce);
+                    V xb = bitwise_cast<U>(a);
+                    V yb = bitwise_cast<U>(b);
+                    I ex = bitwise_cast<S>(xb >> fraction);
+                    I ey = bitwise_cast<S>(yb >> fraction);
+                    V m = select(mask, (xb & fraction_mask) | select(batch_bool_cast<U>(ex != I(0)), hidden, V(0)), hidden);
+                    V n = select(mask, (yb & fraction_mask) | select(batch_bool_cast<U>(ey != I(0)), hidden, V(0)), hidden);
+                    ex = select(ex == I(0), I(1), ex);
+                    ey = select(ey == I(0), I(1), ey);
+                    // Normalize subnormals with integer operations.
+                    while (any(m < hidden))
+                    {
+                        auto shift = m < hidden;
+                        m = select(shift, m << 1, m);
+                        ex -= select(batch_bool_cast<S>(shift), I(1), I(0));
+                    }
+                    while (any(n < hidden))
+                    {
+                        auto shift = n < hidden;
+                        n = select(shift, n << 1, n);
+                        ey -= select(batch_bool_cast<S>(shift), I(1), I(0));
+                    }
+
+                    I distance = select(batch_bool_cast<S>(reduce), ex - ey, I(0));
+                    auto subtract = m >= n;
+                    m = select(subtract, m - n, m);
+                    auto quotient_odd = batch_bool_cast<S>(subtract) && (distance == I(0));
+                    while (any((distance > I(0)) && batch_bool_cast<S>(m != V(0))))
+                    {
+                        auto active = (distance > I(0)) && batch_bool_cast<S>(m != V(0));
+                        I step = select(active, min(distance, I(chunk)), I(0));
+                        V numerator = m << bitwise_cast<U>(step);
+                        // The estimate is small (at most 2^chunk). Integer corrections
+                        // recover the exact quotient, including a rounded false tie.
+                        V q = bitwise_cast<U>(to_int(trunc(batch_cast<T>(numerator) / batch_cast<T>(n))));
+                        V product = q * n;
+                        auto high = product > numerator;
+                        q -= select(high, V(1), V(0));
+                        product -= select(high, n, V(0));
+                        V residue = numerator - product;
+                        auto low = residue >= n;
+                        q += select(low, V(1), V(0));
+                        m = select(batch_bool_cast<U>(active), select(low, residue - n, residue), m);
+                        distance -= step;
+                        quotient_odd = select(active,
+                                              batch_bool_cast<S>((q & V(1)) != V(0)) && (distance == I(0)), quotient_odd);
+                    }
+
+                    // Encode the exact residue directly, including subnormal results.
+                    while (any((m != V(0)) && (m < hidden)))
+                    {
+                        auto shift = (m != V(0)) && (m < hidden);
+                        m = select(shift, m << 1, m);
+                        ey -= select(batch_bool_cast<S>(shift), I(1), I(0));
+                    }
+                    V normal = (m - hidden) | (bitwise_cast<U>(ey) << fraction);
+                    I shift = min(max(I(1) - ey, I(0)), I(fraction));
+                    V subnormal = m >> bitwise_cast<U>(shift);
+                    V bits = select(batch_bool_cast<U>(ey > I(0)), normal, subnormal);
+                    bits = select(m == V(0), V(0), bits);
+                    r = select(reduce, bitwise_cast<T>(bits), r);
+                    odd = select(reduce, batch_bool_cast<T>(quotient_odd), odd);
+                }
+                if constexpr (Nearest)
+                {
+                    // r and b-r compare exactly at the halfway point without overflow
+                    // or halving a subnormal divisor.
+                    B complement = b - r;
+                    auto up = (r > complement) || ((r == complement) && odd);
+                    r = select(up, r - b, r);
+                }
+                r = r ^ bitofsign(self);
+                if (!all(regular))
+                {
+                    alignas(A::alignment()) T x[B::size], y[B::size], result[B::size];
+                    self.store_aligned(x);
+                    other.store_aligned(y);
+                    r.store_aligned(result);
+                    for (std::size_t i = 0; i < B::size; ++i)
+                        if (!regular.get(i))
+                            result[i] = Nearest ? std::remainder(x[i], y[i]) : std::fmod(x[i], y[i]);
+                    r = B::load_aligned(result);
+                }
+                return r;
+            }
+        }
+
         // fmod
         template <class A, class T>
         XSIMD_INLINE batch<T, A> fmod(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
