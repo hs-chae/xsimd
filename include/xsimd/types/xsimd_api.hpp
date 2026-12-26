@@ -2224,7 +2224,7 @@ namespace xsimd
      * Computes the remainder of dividing \c x by \c y
      * @param x batch of scalar values
      * @param y batch of scalar values
-     * @return the result of the addition.
+     * @return the remainder of dividing \c x by \c y.
      */
     template <class T, class A>
     XSIMD_INLINE batch<T, A> remainder(batch<T, A> const& x, batch<T, A> const& y) noexcept
