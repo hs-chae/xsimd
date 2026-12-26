@@ -285,4 +285,59 @@ TEST_CASE_TEMPLATE("[exact remainder regression tests]", B, BATCH_FLOAT_TYPES)
     }
 #endif
 }
+
+namespace
+{
+    template <class B>
+    void check_remainder_backend_contraction()
+    {
+        using T = typename B::value_type;
+        const T expected_mod = std::is_same_v<T, float> ? T(0x1.999996p-4f) : T(0x1.9999999999996p-4);
+        const T expected_rem = std::is_same_v<T, float> ? T(-0x1p-26f) : T(-0x1p-54);
+        INFO("remainder backend: ", B::arch_type::name());
+        // The input 0.1 has its exact binary32/binary64 representation. These
+        // residuals follow from integer dyadic division, not rounded x/y.
+        for (std::size_t position = 0; position <= B::size; ++position)
+        {
+            for (unsigned signs = 0; signs < 4; ++signs)
+            {
+                T x[B::size], y[B::size], mod[B::size], rem[B::size];
+                for (std::size_t i = 0; i < B::size; ++i)
+                {
+                    const bool target = position == B::size || i == position;
+                    volatile T runtime_x = target ? T(1) : T(13);
+                    volatile T runtime_y = target ? T(0.1) : T(3);
+                    x[i] = (signs & 1) ? -runtime_x : runtime_x;
+                    y[i] = (signs & 2) ? -runtime_y : runtime_y;
+                }
+                xsimd::fmod(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(mod);
+                xsimd::remainder(B::load_unaligned(x), B::load_unaligned(y)).store_unaligned(rem);
+                for (std::size_t i = 0; i < B::size; ++i)
+                {
+                    const bool target = position == B::size || i == position;
+                    const T m = target ? expected_mod : T(1);
+                    const T r = target ? expected_rem : T(1);
+                    CAPTURE(position);
+                    CAPTURE(signs);
+                    CAPTURE(i);
+                    CHECK_EQ(mod[i], (signs & 1) ? -m : m);
+                    CHECK_EQ(rem[i], (signs & 1) ? -r : r);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE_TEMPLATE("[remainder contraction default backend]", B, BATCH_FLOAT_TYPES)
+{
+    check_remainder_backend_contraction<B>();
+}
+
+#if XSIMD_WITH_AVX2
+TEST_CASE("[remainder contraction explicit avx2 backend]")
+{
+    check_remainder_backend_contraction<xsimd::batch<float, xsimd::avx2>>();
+    check_remainder_backend_contraction<xsimd::batch<double, xsimd::avx2>>();
+}
+#endif
 #endif
